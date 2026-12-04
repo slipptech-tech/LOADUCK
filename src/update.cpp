@@ -280,41 +280,6 @@ bool ParseRelease(const std::string& body, ReleaseInfo& out) {
     return true;
 }
 
-std::wstring PsQuote(const std::wstring& s) {
-    return L"'" + util::ReplaceAll(s, L"'", L"''") + L"'";
-}
-
-std::wstring Base64(const std::vector<BYTE>& data) {
-    static const wchar_t* alphabet =
-        L"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    std::wstring out;
-    out.reserve(((data.size() + 2) / 3) * 4);
-    size_t i = 0;
-    while (i + 2 < data.size()) {
-        UINT32 v = ((UINT32)data[i] << 16) | ((UINT32)data[i + 1] << 8) | data[i + 2];
-        out.push_back(alphabet[(v >> 18) & 63]);
-        out.push_back(alphabet[(v >> 12) & 63]);
-        out.push_back(alphabet[(v >> 6) & 63]);
-        out.push_back(alphabet[v & 63]);
-        i += 3;
-    }
-    if (i < data.size()) {
-        UINT32 v = (UINT32)data[i] << 16;
-        out.push_back(alphabet[(v >> 18) & 63]);
-        if (i + 1 < data.size()) {
-            v |= (UINT32)data[i + 1] << 8;
-            out.push_back(alphabet[(v >> 12) & 63]);
-            out.push_back(alphabet[(v >> 6) & 63]);
-            out.push_back(L'=');
-        } else {
-            out.push_back(alphabet[(v >> 12) & 63]);
-            out.push_back(L'=');
-            out.push_back(L'=');
-        }
-    }
-    return out;
-}
-
 } // namespace
 
 std::wstring LocalVersion() {
@@ -407,12 +372,11 @@ std::shared_ptr<DownloadState> StartExeDownload() {
             return;
         }
 
-        wchar_t tempDir[MAX_PATH] = {};
-        DWORD tempLen = GetTempPathW((DWORD)std::size(tempDir), tempDir);
-        std::wstring path = (tempLen > 0 && tempLen < std::size(tempDir))
-            ? std::wstring(tempDir, tempLen)
-            : std::wstring(L".\\");
-        path += L"LOADUCK_update_" + std::to_wstring(GetCurrentProcessId()) + L".exe";
+        // Качаем в папку данных приложения, а не во временную: запуск EXE
+        // из %TEMP% сам по себе выглядит подозрительно для антивирусов.
+        std::wstring path =
+            util::PathJoin(util::AppDataDir(),
+                           L"LOADUCK_update_" + std::to_wstring(GetCurrentProcessId()) + L".exe");
 
         bool ok = DownloadExe(release.exeUrl, path, release.exeSize, *state);
         if (ok) {
@@ -435,44 +399,59 @@ bool ApplyUpdateAndRestart(const std::wstring& newExe) {
     DWORD appLen = GetModuleFileNameW(nullptr, appPath, (DWORD)std::size(appPath));
     if (appLen == 0 || appLen >= std::size(appPath)) return false;
 
-    // PowerShell ждёт завершения LOADUCK, копирует новый EXE с повторами
-    // (антивирус может не сразу отпустить файл) и запускает его заново.
-    std::wstring script =
-        L"$ErrorActionPreference='SilentlyContinue';"
-        L"Start-Sleep -Milliseconds 600;"
-        L"Wait-Process -Id " + std::to_wstring(GetCurrentProcessId()) + L";"
-        L"$done=$false;"
-        L"for($i=0;$i -lt 40;$i++){"
-        L"  try { Copy-Item -LiteralPath " + PsQuote(newExe) +
-        L" -Destination " + PsQuote(appPath) + L" -Force -ErrorAction Stop;"
-        L"        $done=$true; break }"
-        L"  catch { Start-Sleep -Milliseconds 500 }"
-        L"};"
-        L"Start-Process -FilePath " + PsQuote(appPath) + L";"
-        L"Start-Sleep -Milliseconds 700;"
-        L"Remove-Item -LiteralPath " + PsQuote(newExe) + L" -Force;";
+    // Запущенный загруженный EXE сам дождётся нашего выхода, заменит файл
+    // приложения и перезапустит его. Никакого PowerShell и скрытых команд:
+    // такие цепочки антивирусы принимают за вредоносное поведение.
+    std::wstring cmd = L"\"" + newExe + L"\" --apply-update \"" +
+                       std::wstring(appPath) + L"\" " +
+                       std::to_wstring(GetCurrentProcessId());
+    std::vector<wchar_t> buf(cmd.begin(), cmd.end());
+    buf.push_back(L'\0');
 
-    std::vector<BYTE> bytes(script.size() * sizeof(wchar_t));
-    if (!bytes.empty())
-        memcpy(bytes.data(), script.data(), bytes.size());
-    std::wstring command =
-        L"powershell.exe -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -EncodedCommand " +
-        Base64(bytes);
-
-    std::vector<wchar_t> cmd(command.begin(), command.end());
-    cmd.push_back(L'\0');
-
+    std::wstring dir = util::DirName(appPath);
     STARTUPINFOW si{};
     si.cb = sizeof(si);
     PROCESS_INFORMATION pi{};
+    if (!CreateProcessW(newExe.c_str(), buf.data(), nullptr, nullptr, FALSE, 0, nullptr,
+                        dir.empty() ? nullptr : dir.c_str(), &si, &pi))
+        return false;
 
-    DWORD flags = CREATE_NO_WINDOW;
-    BOOL launched = CreateProcessW(nullptr, cmd.data(), nullptr, nullptr, FALSE,
-                                   flags | CREATE_BREAKAWAY_FROM_JOB, nullptr, nullptr, &si, &pi);
-    if (!launched)
-        launched = CreateProcessW(nullptr, cmd.data(), nullptr, nullptr, FALSE,
-                                  flags, nullptr, nullptr, &si, &pi);
-    if (!launched) return false;
+    CloseHandle(pi.hThread);
+    CloseHandle(pi.hProcess);
+    return true;
+}
+
+bool RunUpdateHelper(const std::wstring& targetExe, unsigned long oldPid) {
+    if (targetExe.empty()) return false;
+
+    // Ждём, пока закрывшийся экземпляр отпустит свою копию файла.
+    if (oldPid != 0) {
+        HANDLE proc = OpenProcess(SYNCHRONIZE, FALSE, (DWORD)oldPid);
+        if (proc) {
+            WaitForSingleObject(proc, 20000);
+            CloseHandle(proc);
+        }
+    }
+    Sleep(300);
+
+    wchar_t self[MAX_PATH] = {};
+    DWORD selfLen = GetModuleFileNameW(nullptr, self, (DWORD)std::size(self));
+    if (selfLen == 0 || selfLen >= std::size(self)) return false;
+
+    bool replaced = false;
+    for (int attempt = 0; attempt < 40 && !replaced; ++attempt) {
+        replaced = MoveFileExW(self, targetExe.c_str(), MOVEFILE_REPLACE_EXISTING) != FALSE;
+        if (!replaced) Sleep(500);
+    }
+    if (!replaced) return false;
+
+    std::wstring dir = util::DirName(targetExe);
+    STARTUPINFOW si{};
+    si.cb = sizeof(si);
+    PROCESS_INFORMATION pi{};
+    if (!CreateProcessW(targetExe.c_str(), nullptr, nullptr, nullptr, FALSE, 0, nullptr,
+                        dir.empty() ? nullptr : dir.c_str(), &si, &pi))
+        return false;
 
     CloseHandle(pi.hThread);
     CloseHandle(pi.hProcess);

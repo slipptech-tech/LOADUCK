@@ -10,6 +10,7 @@
 #include "lang.h"
 #include "ext.h"
 #include "boot.h"
+#include "update.h"
 
 #include <Windows.h>
 #include <Windowsx.h>
@@ -19,6 +20,7 @@
 #include <commctrl.h>
 #include <mmsystem.h>
 #include <wrl/client.h>
+#include <cstdlib>
 
 #include <algorithm>
 #include <atomic>
@@ -1258,6 +1260,23 @@ static std::wstring CmdExtDownload() {
 }
 
 int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, LPWSTR, int) {
+    // Помощник обновления: новый EXE заменяет файл приложения и запускает его.
+    // Должно выполняться до любого другого режима и до мьютекса единственного
+    // экземпляра — старый процесс в этот момент ещё завершается.
+    {
+        int argc = 0;
+        LPWSTR* argv = CommandLineToArgvW(GetCommandLineW(), &argc);
+        if (argv) {
+            const bool helper = argc >= 3 && std::wstring(argv[1]) == L"--apply-update";
+            if (helper) {
+                unsigned long pid = argc >= 4 ? std::wcstoul(argv[3], nullptr, 10) : 0;
+                update::RunUpdateHelper(argv[2], pid);
+            }
+            LocalFree(argv);
+            if (helper) return 0;
+        }
+    }
+
     // Chrome запускает LOADUCK.exe как нативный хост: без окна и без GDI+.
     // Это должно произойти раньше любой инициализации интерфейса.
     if (ext::IsHostMode()) return ext::RunHost();

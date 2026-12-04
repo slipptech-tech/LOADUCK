@@ -51,12 +51,16 @@ struct DownloadState {
     std::wstring error;
 };
 
-// Скачивает LOADUCK.exe последнего релиза во временную папку.
+// Скачивает LOADUCK.exe последнего релиза в папку данных приложения.
 std::shared_ptr<DownloadState> StartExeDownload();
 
-// Запускает отдельный процесс, который дождётся выхода LOADUCK, заменит EXE
-// и снова запустит приложение.
+// Запускает загруженный EXE в режиме помощника: он заменит файл приложения
+// и перезапустит его. Без PowerShell и скрытых команд.
 bool ApplyUpdateAndRestart(const std::wstring& newExe);
+
+// Режим помощника обновления (--apply-update <target> <pid>): дождаться
+// выхода старого процесса, заменить его файл и запустить заново.
+bool RunUpdateHelper(const std::wstring& targetExe, unsigned long oldPid);
 
 // Запускает проверку в фоне. Результат забирается через VersionProbe.
 std::shared_ptr<VersionProbe> StartProbe(int timeoutMs = 4000);
