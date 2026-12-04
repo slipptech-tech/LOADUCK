@@ -4,4 +4,4 @@
 // заставка при запуске сравнивает это число с tag_name последнего релиза.
 #pragma once
 
-#define LOADUCK_VERSION L"1.5.2"
+#define LOADUCK_VERSION L"1.4.8"
