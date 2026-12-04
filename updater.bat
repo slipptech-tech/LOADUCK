@@ -1,4 +1,3 @@
-```bat
 @echo off
 setlocal EnableExtensions
 
@@ -291,4 +290,3 @@ echo.
 
 timeout /t 2 /nobreak >nul
 exit /b 0
-```

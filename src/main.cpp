@@ -9,6 +9,7 @@
 #include "toast.h"
 #include "lang.h"
 #include "ext.h"
+#include "boot.h"
 
 #include <Windows.h>
 #include <Windowsx.h>
@@ -21,6 +22,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cctype>
 #include <memory>
 #include <mutex>
 #include <thread>
@@ -93,6 +95,11 @@ UINT64 g_lastFrame = 0;
 HICON g_appIcon = nullptr;
 bool g_forceFrame = true;
 
+// Стартовый экран проверки обновлений: окно создаётся маленьким, затем
+// разворачивается до основного размера, а экран проверки плавно затухает.
+bool g_splashMode = false;
+RECT g_mainRect{};
+
 
 void Invalidate() {
     if (g_hwnd) InvalidateRect(g_hwnd, nullptr, FALSE);
@@ -152,16 +159,40 @@ std::wstring AppFfmpegPath(AppState& a) {
     return engine::ResolveTool(a.store.Get().ffmpegPath, L"ffmpeg.exe");
 }
 
+// Кодек, который реально выберет yt-dlp при «Авто» для заданной высоты.
+// targetH <= 0 — без ограничения (режим «Максимум»).
+static const wchar_t* AutoCodecAt(const MediaInfo& info, int targetH) {
+    const MediaFormat* best = nullptr;
+    for (const auto& f : info.formats) {
+        if (!f.hasVideo || f.height <= 0) continue;
+        if (targetH > 0 && f.height > targetH) continue;
+        if (!best || f.height > best->height ||
+            (f.height == best->height && f.fps > best->fps) ||
+            (f.height == best->height && f.fps == best->fps && f.tbr > best->tbr))
+            best = &f;
+    }
+    if (!best) return L"";
+    std::string vc = best->vcodec;
+    for (auto& ch : vc) ch = (char)tolower((unsigned char)ch);
+    if (vc.rfind("av01", 0) == 0 || vc.rfind("av1", 0) == 0) return L"AV1";
+    if (vc.rfind("vp9", 0) == 0 || vc.rfind("vp09", 0) == 0) return L"VP9";
+    if (vc.rfind("avc", 0) == 0 || vc.rfind("h264", 0) == 0) return L"H.264";
+    return L"";
+}
+
 // Название кодека для интерфейса. «Авто» подписываем результатом, а не
 // словом «авто»: пользователю важно, что он получит, а не как выбрано.
 const wchar_t* AppCodecName(AppState& a) {
     if (a.codec == L"h264") return L"H.264";
     if (a.codec == L"vp9")   return L"VP9";
     if (a.codec == L"av1")   return L"AV1";
-    // авто
-    if (a.quality != L"best" && a.quality != L"audio" && _wtoi(a.quality.c_str()) > 1080)
-        return a.info.hasAV1 ? L"AV1" : L"VP9";
-    return (a.preferH264 && a.info.hasH264) ? L"H.264" : L"";
+    // «Максимум» не ограничен режимом совместимости — показываем кодек,
+    // который реально стоит на самом высоком разрешении ролика.
+    const bool maxQ = (a.quality.empty() || a.quality == L"best");
+    if (maxQ) return AutoCodecAt(a.info, 0);
+    const int qh = _wtoi(a.quality.c_str());
+    if (a.preferH264 && qh <= 1080 && a.info.hasH264) return L"H.264";
+    return AutoCodecAt(a.info, qh);
 }
 
 std::wstring AppQualityLabel(AppState& a, const std::wstring& q) {
@@ -515,9 +546,16 @@ void AppStartDownload(AppState& a) {
                                              : a.exactFormatLabel;
     opt.audioOnly = a.audioOnly;
     opt.audioFormat = a.audioFormat;
+    // Режим совместимости (H.264) действует только для явных разрешений
+    // до 1080p. «Максимум» всегда качает лучший доступный кодек и размер.
+    std::wstring selCodec = a.audioOnly ? L"auto" : a.codec;
+    if (!a.audioOnly && selCodec == L"auto" && a.preferH264 &&
+        a.quality != L"best" && !a.quality.empty() && _wtoi(a.quality.c_str()) <= 1080)
+        selCodec = L"h264";
+
     opt.formatSel = engine::FormatSelector(a.audioOnly ? L"audio" : a.quality,
                                            a.audioOnly ? a.audioFormat : a.container, a.exactFormat,
-                                           a.audioOnly ? L"auto" : a.codec);
+                                           selCodec);
     opt.container = a.audioOnly ? a.audioFormat : a.container;
     opt.mergeTo = !a.audioOnly && a.container != L"auto";
     opt.embedMeta = st.embedMeta;
@@ -677,10 +715,22 @@ static void DrawFrame(AppState& a) {
     RectF content(sbW, tbH, a.client.w - sbW, a.client.h - tbH);
 
     ui::Begin();
-    pages::DrawBackground(a, a.client);
-    pages::DrawTitleBar(a, titlebar);
-    pages::DrawSidebar(a, sidebar);
-    pages::DrawContent(a, content);
+    if (boot::Active()) {
+        if (boot::Transitioning()) {
+            pages::DrawBackground(a, a.client);
+            pages::DrawTitleBar(a, titlebar);
+            pages::DrawSidebar(a, sidebar);
+            pages::DrawContent(a, content);
+            boot::DrawOverlay(a, a.client, boot::OverlayAlpha());
+        } else {
+            boot::Draw(a, a.client);
+        }
+    } else {
+        pages::DrawBackground(a, a.client);
+        pages::DrawTitleBar(a, titlebar);
+        pages::DrawSidebar(a, sidebar);
+        pages::DrawContent(a, content);
+    }
     ui::DrawTooltip();
     toast::Tick();
     toast::Draw(r, content);
@@ -728,9 +778,29 @@ static void OnPaint(AppState& a, HWND hwnd) {
 
 // ── Тик ───────────────────────────────────────────────────────────────────
 
+// Разворот стартового окна до основного размера. Анимировать сам размер окна
+// нельзя: ОС растягивает последний кадр между SetWindowPos, и текст дёргается.
+// Поэтому размер меняем одним шагом, а экран проверки растворяется поверх
+// основного интерфейса (к его центр совпадает с центром стартового окна).
+static void TickWindowResize() {
+    if (!g_splashMode || !boot::ConsumeExpand()) return;
+
+    LONG_PTR style = GetWindowLongPtrW(g_hwnd, GWL_STYLE);
+    SetWindowLongPtrW(g_hwnd, GWL_STYLE, style | WS_THICKFRAME);
+    SetWindowPos(g_hwnd, nullptr, g_mainRect.left, g_mainRect.top,
+                 g_mainRect.right - g_mainRect.left, g_mainRect.bottom - g_mainRect.top,
+                 SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+    g_splashMode = false;
+    boot::FinishSplash();
+    Invalidate();
+}
+
 static void OnTick(AppState& a) {
+    const bool bootFrame = boot::Tick(a);
+    TickWindowResize();
+
     static bool startChecked = false;
-    if (!startChecked && ui::time > 0.8) {
+    if (!startChecked && ui::time > 0.8 && !boot::Active()) {
         startChecked = true;
         if (!engine::HasYtdlp(AppYtdlpPath(a)))
             toast::Show(TR(L"Установите yt-dlp в настройках, чтобы начать"), toast::Kind::Warn, 7.0f);
@@ -827,7 +897,7 @@ static void OnTick(AppState& a) {
     lastSig = sig;
 
     bool needFrame = stateChanged || ui::frameAnim > 0 || toast::Alive() ||
-                     ui::in.down || g_forceFrame;
+                     ui::in.down || g_forceFrame || bootFrame;
     if (needFrame) {
         g_forceFrame = false;
         Invalidate();
@@ -896,8 +966,15 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         case WM_GETMINMAXINFO: {
             MINMAXINFO* mmi = (MINMAXINFO*)lp;
             float s = theme::Scale();
-            mmi->ptMinTrackSize.x = (LONG)(1020 * s);
-            mmi->ptMinTrackSize.y = (LONG)(680 * s);
+            // Пока показан стартовый экран, окно маленькое: обычный минимум
+            // (1020×680) не дал бы его создать и развернуть анимацией.
+            if (g_splashMode) {
+                mmi->ptMinTrackSize.x = (LONG)(420 * s);
+                mmi->ptMinTrackSize.y = (LONG)(340 * s);
+            } else {
+                mmi->ptMinTrackSize.x = (LONG)(1020 * s);
+                mmi->ptMinTrackSize.y = (LONG)(680 * s);
+            }
             return 0;
         }
         case WM_DPICHANGED: {
@@ -913,6 +990,11 @@ static LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             POINT p{ GET_X_LPARAM(lp), GET_Y_LPARAM(lp) };
             ScreenToClient(hwnd, &p);
             float f = theme::Scale();
+            // На стартовом экране заголовка нет — окно таскаем за верхнюю полосу,
+            // остальное остаётся клиентской областью, чтобы работали кнопки.
+            if (boot::Active())
+                return (p.y >= 0 && p.y < (LONG)(40.0f * f)) ? HTCAPTION
+                                                             : DefWindowProcW(hwnd, msg, wp, lp);
             float tb = 56.0f * f;
             float btnW = 46.0f * f;
             if (p.y >= 0 && p.y < tb && p.x < a.client.w - 3 * btnW - 4.0f)
@@ -1241,6 +1323,11 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, LPWSTR, int) {
     g_app = &app;
     app.Init();
 
+    // Проверку обновлений запускаем сразу: пока создаётся окно, ответ GitHub
+    // обычно уже приходит. При запуске по ссылке экран не показываем.
+    const bool showBoot = launchUrl.empty();
+    boot::Start(app, showBoot);
+
     WNDCLASSEXW wc{};
     wc.cbSize = sizeof(wc);
     wc.style = CS_HREDRAW | CS_VREDRAW | CS_DBLCLKS;
@@ -1264,10 +1351,26 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, LPWSTR, int) {
     int h = std::min((int)(860 * s), availH);
     int x = work.left + (work.right - work.left - w) / 2;
     int y = work.top + (work.bottom - work.top - h) / 2;
+    g_mainRect = RECT{ x, y, x + w, y + h };
 
-    HWND hwnd = CreateWindowExW(WS_EX_APPWINDOW, L"LOADUCK_MAIN", L"LOADUCK",
-                                WS_POPUP | WS_THICKFRAME | WS_SYSMENU | WS_MINIMIZEBOX | WS_MAXIMIZEBOX,
-                                x, y, w, h, nullptr, nullptr, hInst, nullptr);
+    // Стартовый экран компактнее основного окна; после проверки окно
+    // разворачивается анимацией (TickWindowResize).
+    int sw = std::min((int)(640 * s), availW);
+    int sh = std::min((int)(500 * s), availH);
+    int sx = work.left + (work.right - work.left - sw) / 2;
+    int sy = work.top + (work.bottom - work.top - sh) / 2;
+    RECT startRect{ sx, sy, sx + sw, sy + sh };
+    if (!showBoot) startRect = g_mainRect;
+    g_splashMode = showBoot;
+
+    // На стартовом экране рамка изменения размера не нужна: она оставляет
+    // полупрозрачные поля вокруг клиента, через которые видно рабочий стол.
+    DWORD winStyle = WS_POPUP | WS_SYSMENU | WS_MINIMIZEBOX | WS_MAXIMIZEBOX;
+    if (!showBoot) winStyle |= WS_THICKFRAME;
+    HWND hwnd = CreateWindowExW(WS_EX_APPWINDOW, L"LOADUCK_MAIN", L"LOADUCK", winStyle,
+                                startRect.left, startRect.top,
+                                startRect.right - startRect.left, startRect.bottom - startRect.top,
+                                nullptr, nullptr, hInst, nullptr);
     if (!hwnd) {
         MessageBoxW(nullptr, L"Не удалось создать окно", L"LOADUCK", MB_ICONERROR);
         return 1;

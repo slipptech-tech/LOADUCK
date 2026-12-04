@@ -190,12 +190,81 @@ function setOpenBusy(v) {
   $("openLabel").textContent = v ? L.opening : L.openApp;
 }
 
-$("go").addEventListener("click", () => {
+// Куки для страницы. yt-dlp скачивает с canonical-домена, поэтому для
+// YouTube/Twitter и т.п. забираем куки со всех связанных хостов, а не только
+// с адреса вкладки (youtu.be → youtube.com).
+function cookieTargets(tabUrl) {
+  const out = new Set();
+  let url;
+  try { url = new URL(tabUrl); } catch { return []; }
+  out.add(url.origin + "/");
+  const host = url.hostname.replace(/^www\./, "");
+  const isYt = /(^|\.)youtube\.com$|(^|\.)youtu\.be$|(^|\.)youtube-nocookie\.com$/.test(host);
+  if (isYt) {
+    ["https://www.youtube.com/", "https://youtube.com/", "https://m.youtube.com/",
+     "https://music.youtube.com/"].forEach((u) => out.add(u));
+  }
+  const isX = /(^|\.)x\.com$|(^|\.)twitter\.com$/.test(host);
+  if (isX) {
+    out.add("https://x.com/");
+    out.add("https://twitter.com/");
+  }
+  const groups = {
+    "instagram.com": "https://www.instagram.com/",
+    "tiktok.com": "https://www.tiktok.com/",
+    "facebook.com": "https://www.facebook.com/",
+    "reddit.com": "https://www.reddit.com/",
+    "twitch.tv": "https://www.twitch.tv/",
+    "vk.com": "https://vk.com/",
+  };
+  for (const [domain, canonical] of Object.entries(groups)) {
+    if (host === domain || host.endsWith("." + domain)) out.add(canonical);
+  }
+  return [...out];
+}
+
+async function collectCookies(tabUrl) {
+  if (!chrome.cookies || !chrome.cookies.getAll) return [];
+  const seen = new Set();
+  const list = [];
+  for (const target of cookieTargets(tabUrl)) {
+    let cookies = [];
+    try {
+      cookies = await chrome.cookies.getAll({ url: target });
+    } catch {
+      continue;
+    }
+    for (const c of cookies) {
+      if (!c || !c.name || !c.domain) continue;
+      const key = c.domain + "|" + c.path + "|" + c.name;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      list.push({
+        name: c.name,
+        value: c.value,
+        domain: c.domain,
+        path: c.path,
+        secure: !!c.secure,
+        httpOnly: !!c.httpOnly,
+        hostOnly: !!c.hostOnly,
+        expirationDate: c.expirationDate || 0,
+      });
+    }
+  }
+  return list;
+}
+
+$("go").addEventListener("click", async () => {
   if (busy || !tabUrl) return;
   setBusy(true);
   setStatus("transferring");
 
-  chrome.runtime.sendMessage({ type: "download", url: tabUrl }, (resp) => {
+  // Куки передаём вместе со ссылкой: LOADUCK сохранит их в cookies.txt и
+  // yt-dlp прочитает файл. Это работает при открытом браузере и с Chrome/Edge,
+  // где база куков защищена App-Bound Encryption.
+  const cookies = await collectCookies(tabUrl);
+
+  chrome.runtime.sendMessage({ type: "download", url: tabUrl, cookies }, (resp) => {
     setBusy(false);
     if (chrome.runtime.lastError) { setStatus("errHost", "err"); return; }
     if (resp && resp.ok) { setStatus("done", "ok"); return; }

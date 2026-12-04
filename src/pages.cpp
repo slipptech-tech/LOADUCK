@@ -1,5 +1,6 @@
 #include "pages.h"
 #include "ext.h"
+#include "boot.h"
 #include "ui.h"
 #include "icons.h"
 #include "util.h"
@@ -53,29 +54,41 @@ static std::wstring CodecShort(const std::string& codec) {
 
 static uint64_t EstimateSize(const MediaInfo& info, const std::wstring& quality,
                              bool audioOnly, bool compat) {
+    auto bytes = [&](const MediaFormat& f) -> uint64_t {
+        if (f.filesize) return f.filesize;
+        if (f.tbr > 0 && info.duration > 0)
+            return (uint64_t)((double)f.tbr * 1000.0 / 8.0 * info.duration);
+        return 0;
+    };
+
     uint64_t audio = 0;
     for (const auto& f : info.formats)
-        if (f.filesize && !f.hasVideo) audio = std::max(audio, f.filesize);
+        if (!f.hasVideo && f.hasAudio) audio = std::max(audio, bytes(f));
     if (audioOnly) return audio;
 
     auto isH264 = [](const MediaFormat& f) {
         return f.vcodec.rfind("avc", 0) == 0 || f.vcodec.rfind("h264", 0) == 0;
     };
-    uint64_t video = 0;
     int maxH = (quality == L"best") ? 99999 : _wtoi(quality.c_str());
-    for (const auto& f : info.formats) {
-        if (f.filesize == 0 || !f.hasVideo || f.hasAudio) continue;
-        if (f.height <= 0 || f.height > maxH) continue;
-        if (compat && !isH264(f)) continue;
-        video = std::max(video, f.filesize);
-    }
-    if (video == 0 && compat) {          // H.264 не нашлось — считаем по всем
+
+    // Оценка должна совпадать с тем, что реально выберет yt-dlp: сначала
+    // максимальная высота, затем fps и битрейт (а не самый большой файл
+    // вообще — иначе «Максимум» показывал бы размер 1080p вместо 4K).
+    auto bestAt = [&](bool onlyH264) -> const MediaFormat* {
+        const MediaFormat* best = nullptr;
         for (const auto& f : info.formats) {
-            if (f.filesize == 0 || !f.hasVideo || f.hasAudio) continue;
-            if (f.height > 0 && f.height <= maxH) video = std::max(video, f.filesize);
+            if (!f.hasVideo || f.height <= 0 || f.height > maxH) continue;
+            if (onlyH264 && !isH264(f)) continue;
+            if (!best || f.height > best->height ||
+                (f.height == best->height && f.fps > best->fps) ||
+                (f.height == best->height && f.fps == best->fps && f.tbr > best->tbr))
+                best = &f;
         }
-    }
-    return video + audio;
+        return best;
+    };
+    const MediaFormat* best = bestAt(compat);
+    if (!best && compat) best = bestAt(false);   // H.264 не нашлось — считаем по всем
+    return (best ? bytes(*best) : 0) + audio;
 }
 static const wchar_t* PageTitle(Page p) {
     switch (p) {
@@ -303,6 +316,8 @@ void DrawSidebar(AppState& a, const RectF& r) {
     bool hasFfmpeg = engine::HasFfmpeg(AppFfmpegPath(a));
     R().Text(TR(L"Компоненты"), fonts::TINY, 400, theme::textMute,
              RectF(status.x + S(14), status.y + S(8), status.w - S(28), S(16)), Align::Left, VAlign::Middle, false);
+    R().Text(L"v" + boot::LocalVersion(), fonts::TINY, 600, theme::textMute,
+             RectF(status.x + S(14), status.y + S(8), status.w - S(28), S(16)), Align::Right, VAlign::Middle, false);
     auto chip = [&](float cx, float cy, bool ok, const wchar_t* tip) {
         R().Ellipse(cx, cy, S(4), S(4), ok ? theme::success : theme::warning);
         if (ui::Hover(status)) ui::SetTooltip(RectF(cx - S(10), cy - S(10), S(20), S(20)), tip);
@@ -313,6 +328,23 @@ void DrawSidebar(AppState& a, const RectF& r) {
     chip(status.x + S(108), status.y + S(39), hasFfmpeg, hasFfmpeg ? TR(L"ffmpeg найден") : TR(L"ffmpeg не найден"));
     R().Text(L"ffmpeg", fonts::SMALL, 400, hasFfmpeg ? theme::textDim : theme::warning,
              RectF(status.x + S(117), status.y + S(29), S(80), S(20)), Align::Left, VAlign::Middle, false);
+
+    // Доступное обновление: кликабельная плашка над блоком компонентов.
+    if (boot::UpdateAvailable()) {
+        RectF up(status.x, status.y - S(46), status.w, S(36));
+        bool hov = ui::Hover(up);
+        float ha = ui::Ani(7800, hov ? 1.0f : 0.0f, 16.0f);
+        Color ac = theme::A1();
+        R().FillRound(up, S(12), Color(ac.r, ac.g, ac.b, (BYTE)(26 + 22 * ha)));
+        R().Stroke(up, S(12), Color(ac.r, ac.g, ac.b, (BYTE)(60 + 70 * ha)), 1.0f);
+        icons::Draw(R(), Icon::Download, RectF(up.x + S(11), up.cy() - S(8), S(16), S(16)),
+                    Mix(ac, Color(255, 255, 255, 255), 0.30f), 2.0f);
+        R().Text(TR(L"Доступно обновление ") + boot::LatestVersion(), fonts::SMALL, 600, theme::text,
+                 RectF(up.x + S(33), up.y, up.w - S(43), up.h), Align::Left, VAlign::Middle, true);
+        if (hov) ui::SetTooltip(up, TR(L"Нажмите, чтобы обновить LOADUCK"));
+        if (ui::in.pressed && up.Contains(ui::in.x, ui::in.y) && ui::in.released)
+            boot::Prompt(a);
+    }
 }
 
 // ── Шапка ─────────────────────────────────────────────────────────────────
@@ -602,7 +634,8 @@ static void DrawMediaCard(AppState& a, const RectF& r) {
         std::wstring label = (q == L"best") ? TR(L"Максимум") : (q == L"audio" ? TR(L"Только аудио") : q + L"p");
         bool sel = (a.exactFormat.empty() && a.quality == q);
         // Совместимость по кодеку действует только там, где H.264 вообще бывает (≤1080)
-        bool qCompat = compat && q != L"audio" && (q == L"best" || _wtoi(q.c_str()) <= 1080);
+        // и только для явно выбранного разрешения: «Максимум» всегда считаем по всем кодекам.
+        bool qCompat = compat && q != L"audio" && q != L"best" && _wtoi(q.c_str()) <= 1080;
         uint64_t sz = EstimateSize(info, q, q == L"audio", qCompat);
         std::wstring sub = sz ? (L"~" + util::FormatBytes(sz)) : L"";
 
@@ -666,7 +699,7 @@ static void DrawMediaCard(AppState& a, const RectF& r) {
 
         struct C { const wchar_t* id; const wchar_t* name; bool avail; const wchar_t* note; };
         std::vector<C> codecs = {
-            { L"auto", TR(L"Авто"),    true,                       TR(L"H.264 до 1080p, выше — AV1") },
+            { L"auto", TR(L"Авто"),    true,                       TR(L"Лучший доступный кодек") },
             { L"h264", L"H.264",       info.hasH264,               TR(L"Любой плеер, только до 1080p") },
             { L"vp9",   L"VP9",        info.hasVP9,                TR(L"2K/4K, контейнер webm") },
             { L"av1",   L"AV1",        info.hasAV1,                TR(L"2K/4K/8K, контейнер mp4") },
@@ -840,9 +873,10 @@ static void DrawAdvanced(AppState& a, const RectF& r) {
         // Предупреждаем сразу: пока браузер открыт, его база кук заблокирована
         // и прочитать её невозможно. Иначе куки выглядят включёнными, но не работают.
         if (st.cookiesFromBrowser) {
-            if (util::BrowserRunning(st.cookiesBrowser))
-                toast::Show(TR(L"Браузер запущен — закройте его, иначе куки не прочитаются"),
-                            toast::Kind::Warn, 6.0f);
+            if (util::CookieFileUsable())
+                toast::Show(TR(L"Будут использованы куки, переданные из браузера"), toast::Kind::Info, 3.5f);
+            else if (util::BrowserRunning(st.cookiesBrowser))
+                toast::Show(TR(L"Браузер запущен — надёжнее нажать кнопку LOADUCK в браузере: расширение передаст куки"), toast::Kind::Warn, 6.0f);
             else
                 toast::Show(TR(L"Куки будут взяты из выбранного браузера"), toast::Kind::Info, 3.5f);
         }
@@ -860,17 +894,20 @@ static void DrawAdvanced(AppState& a, const RectF& r) {
         if (ui::Chip(1710 + i, bf.Take(w, gfx::S(32)), b, util::ToLower(st.cookiesBrowser) == b)) {
             st.cookiesBrowser = b;
             a.store.Save();
-            if (util::BrowserRunning(b))
-                toast::Show(TR(L"Браузер запущен — закройте его, иначе куки не прочитаются"),
+            if (util::BrowserRunning(b) && !util::CookieFileUsable())
+                toast::Show(TR(L"Браузер запущен — надёжнее нажать кнопку LOADUCK в браузере: расширение передаст куки"),
                             toast::Kind::Warn, 6.0f);
         }
     }
     if (found.empty())
         R().Text(TR(L"Браузер не найден — куки отключены"), fonts::TINY, 400, theme::textMute,
                  RectF(cx, y + gfx::S(72), colW, gfx::S(18)), Align::Left, VAlign::Middle, true);
+    else if (util::CookieFileUsable())
+        R().Text(TR(L"Куки уже получены из браузера"), fonts::TINY, 400, theme::success,
+                 RectF(cx, y + gfx::S(72), colW, gfx::S(18)), Align::Left, VAlign::Middle, true);
     else if (st.cookiesFromBrowser && util::BrowserRunning(st.cookiesBrowser))
         // Пометка висит постоянно, пока браузер открыт: куки сейчас не сработают
-        R().Text(TR(L"Браузер запущен — закройте его"), fonts::TINY, 400, theme::warning,
+        R().Text(TR(L"Браузер запущен — используйте кнопку LOADUCK в браузере"), fonts::TINY, 400, theme::warning,
                  RectF(cx, y + gfx::S(72), colW, gfx::S(18)), Align::Left, VAlign::Middle, true);
 
     // список форматов
@@ -1348,7 +1385,7 @@ static void DrawSettings(AppState& a, const RectF& clip) {
 
     // 230 (компоненты) + 364 (загрузки) + 220 (формат) + 150 (куки)
 // + 234 (интерфейс) + 330 (расширение) + 150 (данные) + запас снизу
-float contentH = gfx::S(1678);
+float contentH = gfx::S(1744);
     ui::ScrollArea(3000, inner, a.scrollSettings, contentH, [&](const RectF& content) {
         float y = content.y;
         float W = content.w;
@@ -1541,12 +1578,12 @@ float contentH = gfx::S(1678);
         y += gfx::S(220);
 
         // ── Интернет ─────────────────────────────────────────────────────
-        RectF net(content.x, y, W, gfx::S(130));
+        RectF net(content.x, y, W, gfx::S(196));
         ui::Card(3500, net, false, S(20));
         R().Text(TR(L"Доступ к закрытым видео"), fonts::H2, 600, theme::text, RectF(net.x + gfx::S(26), net.y + gfx::S(16), gfx::S(420), gfx::S(26)),
                  Align::Left, VAlign::Middle, false);
-        R().Text(TR(L"Куки из вашего браузера помогают скачивать видео, требующие входа"), fonts::TINY, 400,
-                 theme::textMute, RectF(net.x + gfx::S(26), net.y + gfx::S(44), gfx::S(600), gfx::S(18)),
+        R().Text(TR(L"Куки помогают скачивать видео, требующие входа: 18+, участникам канала, закрытым каналам"), fonts::TINY, 400,
+                 theme::textMute, RectF(net.x + gfx::S(26), net.y + gfx::S(44), gfx::S(820), gfx::S(18)),
                  Align::Left, VAlign::Middle, true);
         R().Text(TR(L"Использовать куки браузера"), fonts::BODY, 400, theme::text,
                  RectF(net.x + gfx::S(26), net.y + gfx::S(72), gfx::S(260), gfx::S(30)),
@@ -1555,7 +1592,45 @@ float contentH = gfx::S(1678);
         if (ui::Toggle(3501, RectF(net.right() - gfx::S(78), net.y + gfx::S(72), gfx::S(52), gfx::S(30)),
                        st.cookiesFromBrowser, Icon::Cookie) && cb != st.cookiesFromBrowser)
             dirty = true;
-        y += gfx::S(150);
+
+        // Куки, которые расширение сохранило в cookies.txt. Именно они работают
+        // при открытом браузере и с Chrome/Edge 127+ (App-Bound Encryption).
+        float sy = net.y + gfx::S(112);
+        if (util::CookieFileUsable()) {
+            int n = util::CookieFileCount();
+            std::wstring status = TR(L"Куки получены: ") + std::to_wstring(n) + L"  ·  " +
+                                  util::FormatDateTime(util::CookieFileTime());
+            R().Text(status, fonts::TINY, 400, theme::success,
+                     RectF(net.x + gfx::S(26), sy, net.right() - gfx::S(26) - (net.x + gfx::S(26)), gfx::S(18)),
+                     Align::Left, VAlign::Middle, true);
+        } else {
+            R().Text(TR(L"Куки ещё не получены — нажмите кнопку LOADUCK в браузере"), fonts::TINY, 400,
+                     theme::textMute,
+                     RectF(net.x + gfx::S(26), sy, net.right() - gfx::S(26) - (net.x + gfx::S(26)), gfx::S(18)),
+                     Align::Left, VAlign::Middle, true);
+        }
+
+        float iw = R().MeasureText(TR(L"Импорт cookies.txt"), fonts::SMALL, 600) + gfx::S(44);
+        RectF ib(net.right() - gfx::S(26) - iw, net.y + gfx::S(138), iw, gfx::S(38));
+        if (ui::Button(3502, ib, TR(L"Импорт cookies.txt"), Icon::Folder, ui::Btn::Soft)) {
+            std::wstring pick = util::SelectFileDialog(
+                a.hwnd, util::AppDataDir(),
+                L"cookies.txt (*.txt)\0*.txt\0Все файлы (*.*)\0*.*\0\0");
+            if (!pick.empty()) {
+                std::wstring dst = util::CookieFile();
+                std::wstring tmp = dst + L".tmp";
+                if (CopyFileW(pick.c_str(), tmp.c_str(), FALSE) &&
+                    MoveFileExW(tmp.c_str(), dst.c_str(), MOVEFILE_REPLACE_EXISTING)) {
+                    st.cookiesFromBrowser = true;
+                    dirty = true;
+                    toast::Show(TR(L"Файл куки обновлён"), toast::Kind::Success, 3.0f);
+                } else {
+                    DeleteFileW(tmp.c_str());
+                    toast::Show(TR(L"Не удалось прочитать файл куки"), toast::Kind::Error, 4.0f);
+                }
+            }
+        }
+        y += gfx::S(216);
 
         // ── Интерфейс ────────────────────────────────────────────────────
         RectF ui2(content.x, y, W, gfx::S(214));

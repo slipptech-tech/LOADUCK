@@ -10,6 +10,7 @@
 #include <iomanip>
 #include <algorithm>
 #include <ctime>
+#include <fstream>
 
 #pragma comment(lib, "shlwapi.lib")
 
@@ -345,6 +346,54 @@ std::wstring AppDataDir() {
     return dir;
 }
 
+std::wstring CookieFile() {
+    return PathJoin(AppDataDir(), L"cookies.txt");
+}
+
+bool CookieFileUsable(int maxAgeDays) {
+    std::wstring path = CookieFile();
+    WIN32_FILE_ATTRIBUTE_DATA fd{};
+    if (!GetFileAttributesExW(path.c_str(), GetFileExInfoStandard, &fd)) return false;
+    if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) return false;
+    if (fd.nFileSizeHigh == 0 && fd.nFileSizeLow < 64) return false;
+
+    ULARGE_INTEGER written;
+    written.LowPart = fd.ftLastWriteTime.dwLowDateTime;
+    written.HighPart = fd.ftLastWriteTime.dwHighDateTime;
+    FILETIME nowFt;
+    GetSystemTimeAsFileTime(&nowFt);
+    ULARGE_INTEGER now;
+    now.LowPart = nowFt.dwLowDateTime;
+    now.HighPart = nowFt.dwHighDateTime;
+    if (now.QuadPart <= written.QuadPart) return true;
+    uint64_t ageSec = (now.QuadPart - written.QuadPart) / 10000000ull;
+    return ageSec <= (uint64_t)maxAgeDays * 86400ull;
+}
+
+int CookieFileCount() {
+    std::ifstream f(CookieFile(), std::ios::binary);
+    if (!f) return 0;
+    int n = 0;
+    std::string line;
+    while (std::getline(f, line)) {
+        if (!line.empty() && line.back() == '\r') line.pop_back();
+        if (line.empty() || line[0] == '#') continue;
+        if (line.find('\t') != std::string::npos) ++n;
+    }
+    return n;
+}
+
+time_t CookieFileTime() {
+    WIN32_FILE_ATTRIBUTE_DATA fd{};
+    if (!GetFileAttributesExW(CookieFile().c_str(), GetFileExInfoStandard, &fd)) return 0;
+    ULARGE_INTEGER t;
+    t.LowPart = fd.ftLastWriteTime.dwLowDateTime;
+    t.HighPart = fd.ftLastWriteTime.dwHighDateTime;
+    const uint64_t epoch = 116444736000000000ull;   // 1601 → 1970
+    if (t.QuadPart < epoch) return 0;
+    return (time_t)((t.QuadPart - epoch) / 10000000ull);
+}
+
 std::wstring BinDir() {
     // 1) bin рядом с exe, 2..4) bin на несколько уровней выше, 5) путь, зашитый при сборке
     std::wstring d = PathJoin(ExeDir(), L"bin");
@@ -425,12 +474,14 @@ std::wstring SelectFolderDialog(HWND owner, const std::wstring& init) {
     return buf;
 }
 
-std::wstring SelectFileDialog(HWND owner, const std::wstring& init, const std::wstring& filter) {
+std::wstring SelectFileDialog(HWND owner, const std::wstring& init, const wchar_t* filter) {
     std::vector<wchar_t> buf(4096, L'\0');
     OPENFILENAMEW ofn{};
     ofn.lStructSize = sizeof(ofn);
     ofn.hwndOwner = owner;
-    ofn.lpstrFilter = filter.empty() ? L"Все файлы (*.*)\0*.*\0\0" : filter.c_str();
+    // фильтр передаётся как сырой литерал: пары «описание\0маска\0» содержат нули,
+    // и std::wstring обрезал бы его на первом же описании
+    ofn.lpstrFilter = (filter && *filter) ? filter : L"Все файлы (*.*)\0*.*\0\0";
     ofn.lpstrFile = buf.data();
     ofn.nMaxFile = (DWORD)buf.size();
     std::wstring dir = init;

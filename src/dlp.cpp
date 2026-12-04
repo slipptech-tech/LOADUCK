@@ -19,6 +19,70 @@
 
 namespace {
 
+// yt-dlp с 2025 года решает JavaScript-запросы YouTube через внешний движок.
+// Без него часть форматов (и иногда всё видео) не находится. qjs.exe лежит
+// рядом с yt-dlp.exe и весит меньше двух мегабайт.
+std::wstring JsRuntimeArg() {
+    static std::mutex mu;
+    static bool resolved = false;
+    static std::wstring arg;
+    std::lock_guard<std::mutex> lk(mu);
+    if (!resolved) {
+        resolved = true;
+        std::wstring qjs = engine::ResolveTool(L"", L"qjs.exe");
+        if (util::FileExists(qjs))
+            arg = L"--js-runtimes \"quickjs:" + qjs + L"\" ";
+    }
+    return arg;
+}
+
+// Куки: сначала файл cookies.txt (его пишет расширение или импорт в настройках).
+// Такой файл читается всегда — браузер может быть открыт, а Chrome/Edge 127+
+// шифруют свою базу App-Bound Encryption, из-за чего --cookies-from-browser
+// на них не работает. Если файла нет — старый способ через профиль браузера.
+//
+// yt-dlp перезаписывает файл, переданный в --cookies (сохраняет обновлённую
+// банку). Поэтому каждый запуск получает свою копию: иначе параллельные
+// загрузки затирали бы файл друг друга и экспорт расширения.
+struct CookiePlan {
+    std::wstring arg;
+    std::wstring temp;
+
+    CookiePlan() = default;
+    CookiePlan(const CookiePlan&) = delete;
+    CookiePlan& operator=(const CookiePlan&) = delete;
+    CookiePlan(CookiePlan&& o) noexcept : arg(std::move(o.arg)), temp(std::move(o.temp)) {
+        o.temp.clear();
+    }
+    ~CookiePlan() {
+        if (!temp.empty()) DeleteFileW(temp.c_str());
+    }
+};
+
+std::wstring CopyCookieFile() {
+    wchar_t dir[MAX_PATH]{};
+    DWORD n = GetTempPathW(MAX_PATH, dir);
+    if (n == 0 || n >= MAX_PATH) return {};
+    static std::atomic<unsigned> seq{ 0 };
+    std::wstring path = std::wstring(dir, n) + L"LOADUCK_cookies_" +
+                        std::to_wstring(GetCurrentProcessId()) + L"_" +
+                        std::to_wstring(seq.fetch_add(1)) + L".txt";
+    if (!CopyFileW(util::CookieFile().c_str(), path.c_str(), FALSE)) return {};
+    return path;
+}
+
+CookiePlan PlanCookies(bool useCookies, const std::wstring& browser) {
+    CookiePlan plan;
+    if (util::CookieFileUsable()) {
+        plan.temp = CopyCookieFile();
+        if (!plan.temp.empty())
+            plan.arg = L"--cookies \"" + plan.temp + L"\" ";
+    }
+    if (plan.arg.empty() && useCookies && !browser.empty() && util::BrowserInstalled(browser))
+        plan.arg = L"--cookies-from-browser " + browser + L" ";
+    return plan;
+}
+
 // ── Чтение из канала процесса с разбиением на строки ──────────────────────
 class PipeReader {
 public:
@@ -200,9 +264,10 @@ static void AppendCookieHint(std::wstring& err, bool cookiesEnabled) {
 
     err += L"\n\n";
     if (cookiesEnabled)
-        err += L"Куки не помогли: закройте браузер и повторите — пока он открыт, его база с куками заблокирована.";
+        err += L"Куки не помогли. Нажмите кнопку LOADUCK в браузере — расширение передаст актуальные куки, "
+               L"даже если браузер открыт. Или импортируйте cookies.txt в настройках.";
     else
-        err += L"Откройте «Настройки» → «Использовать куки браузера» и закройте браузер.";
+        err += L"Включите «Настройки» → «Доступ к закрытым видео» или нажмите кнопку LOADUCK в браузере.";
     err += L" YouTube просит подтверждение входа при слишком частых запросах с одного адреса.";
 }
 
@@ -257,7 +322,8 @@ void Job::Run() {
     std::wstring outPath = util::PathJoin(opt_.outDir, outTpl);
 
     std::wstring args;
-    args = L"--no-playlist --no-warnings --no-color --newline --ignore-config --continue ";
+    args = L"--no-playlist --no-warnings --no-color --newline --ignore-config --no-update --continue ";
+    args += JsRuntimeArg();
     args += L"--progress ";
     args += L"--progress-template \"download:LUPD@@%(progress.downloaded_bytes)s|%(progress.total_bytes)s|%(progress.total_bytes_estimate)s|%(progress.speed)s|%(progress.eta)s\" ";
     args += L"--progress-template \"postprocess:LUPP@@%(progress.status)s\" ";
@@ -268,6 +334,9 @@ void Job::Run() {
     args += L"-o \"" + outPath + L"\" ";
 
     if (!opt_.formatSel.empty()) args += L"-f \"" + util::Utf8ToWide(opt_.formatSel) + L"\" ";
+    // При равном разрешении берём дорожку с большим битрейтом/размером —
+    // так «Максимум» действительно даёт самый большой и качественный файл.
+    if (!opt_.audioOnly) args += L"-S \"res,fps,br,size\" ";
 
     if (opt_.audioOnly) {
         args += L"-x --audio-format " + opt_.audioFormat + L" ";
@@ -278,8 +347,8 @@ void Job::Run() {
     if (opt_.embedThumb) args += L"--embed-thumbnail ";
     if (opt_.writeSubs) args += L"--write-subs --sub-langs \"ru,en\" ";
     if (opt_.embedSubs) args += L"--embed-subs --sub-langs \"ru,en\" ";
-    if (opt_.useCookies && !opt_.cookiesBrowser.empty())
-        args += L"--cookies-from-browser " + opt_.cookiesBrowser + L" ";
+    const CookiePlan cookies = PlanCookies(opt_.useCookies, opt_.cookiesBrowser);
+    args += cookies.arg;
     if (opt_.rateLimit > 0)
         args += L"--limit-rate " + std::to_wstring(opt_.rateLimit) + L"K ";
     // Явно указываем ffmpeg: в системе может лежать древняя сборка, которая не понимает
@@ -288,10 +357,9 @@ void Job::Run() {
         args += L"--ffmpeg-location \"" + util::DirName(opt_.ffmpegPath) + L"\" ";
     args += L"\"" + opt_.url + L"\"";
 
-    // Если профиля выбранного браузера нет, сразу пробуем установленный
-    bool withCookies = opt_.useCookies && !opt_.cookiesBrowser.empty();
-    if (withCookies && !util::BrowserInstalled(opt_.cookiesBrowser))
-        withCookies = false;
+    // Куки могут не сработать (файл устарел, профиль браузера заблокирован).
+    // Вместо ошибки один раз пробуем повторить загрузку без них.
+    bool withCookies = !cookies.arg.empty();
 
     std::string errTail;
     Proc proc;
@@ -359,10 +427,9 @@ void Job::Run() {
     // Куки могут не сработать (браузер закрыт, профиля нет, БД заблокирована).
     // Вместо ошибки один раз пробуем повторить загрузку без них.
     if (code != 0 && withCookies) {
-        std::wstring strip = L"--cookies-from-browser " + opt_.cookiesBrowser + L" ";
-        size_t p = args.find(strip);
+        size_t p = args.find(cookies.arg);
         if (p != std::wstring::npos) {
-            args.erase(p, strip.size());
+            args.erase(p, cookies.arg.size());
             errTail.clear();
             {
                 std::lock_guard<std::mutex> lk(mu_);
@@ -519,12 +586,12 @@ bool Probe(const std::wstring& url, MediaInfo& out, std::wstring& err,
     }
 
     // Куки нужны уже на разборе: видео «18+» и закрытые ролики без них не отдают
-    // даже список форматов. Но если профиль заблокирован (браузер открыт) —
-    // повторяем запрос без куок, чтобы анализ не падал.
-    const bool wantCookies = useCookies && !browser.empty() && util::BrowserInstalled(browser);
-    std::wstring cookieArg = wantCookies ? (L"--cookies-from-browser " + browser + L" ") : L"";
+    // даже список форматов. Сначала используем cookies.txt, затем профиль браузера.
+    const CookiePlan cookies = PlanCookies(useCookies, browser);
+    std::wstring cookieArg = cookies.arg;
 
-    const std::wstring base = L"--no-playlist --no-warnings --no-color --ignore-config ";
+    const std::wstring base = L"--no-playlist --no-warnings --no-color --ignore-config --no-update " +
+                              JsRuntimeArg();
     std::string text;
     int code = 0;
     for (int attempt = 0; attempt < 2; ++attempt) {
@@ -538,7 +605,8 @@ bool Probe(const std::wstring& url, MediaInfo& out, std::wstring& err,
         // повторяем запрос, чтобы забрать текст ошибки из stderr
         std::string errText;
         Proc p;
-        if (p.Start(exe, L"--no-color --ignore-config --simulate \"" + url + L"\"")) {
+        if (p.Start(exe, L"--no-color --no-update --ignore-config " + JsRuntimeArg() +
+                             L"--simulate \"" + url + L"\"")) {
             PumpAndWait(p, nullptr, &errText);
         }
         std::string tail = errText;
@@ -892,15 +960,16 @@ bool ProbeChannel(const std::wstring& url, ChannelInfo& out, std::wstring& err,
         return false;
     }
 
-    const bool wantCookies = useCookies && !browser.empty() && util::BrowserInstalled(browser);
-    std::wstring cookieArg = wantCookies ? (L"--cookies-from-browser " + browser + L" ") : L"";
+    const CookiePlan cookies = PlanCookies(useCookies, browser);
+    std::wstring cookieArg = cookies.arg;
 
     // Плоский разбор: список роликов приходит сразу, без скачивания каждого
     // ролика целиком — иначе канал из тысячи видео не откроется никогда.
     // Пробел в конце обязателен: куки подставляются между блоками, и без него
     // флаги склеились бы в один несуществующий аргумент.
     const std::wstring base =
-        L"--flat-playlist --no-warnings --no-color --ignore-config --dump-single-json ";
+        L"--flat-playlist --no-warnings --no-color --ignore-config --no-update --dump-single-json " +
+        JsRuntimeArg();
     std::wstring limit = L"--playlist-end " + std::to_wstring(maxVideos) + L" ";
 
     std::string text;
@@ -920,7 +989,8 @@ bool ProbeChannel(const std::wstring& url, ChannelInfo& out, std::wstring& err,
         // и на крупном канале это висело бы минутами.
         std::string errText;
         Proc p;
-        const std::wstring errArgs = L"--no-color --ignore-config --flat-playlist "
+        const std::wstring errArgs = L"--no-color --no-update --ignore-config --flat-playlist " +
+                                     JsRuntimeArg() +
                                      L"--playlist-end 1 --simulate \"" + url + L"\"";
         if (p.Start(exe, errArgs)) {
             PumpAndWait(p, nullptr, &errText);
@@ -1040,12 +1110,12 @@ VideoStats ProbeVideoStats(const std::wstring& url, bool useCookies, const std::
     VideoStats st;
     std::wstring exe = ResolveTool(L"", L"yt-dlp.exe");
     if (exe.empty()) return st;
-    const bool wantCookies = useCookies && !browser.empty() && util::BrowserInstalled(browser);
-    const std::wstring cookieArg = wantCookies ? (L" --cookies-from-browser " + browser) : L"";
+    const CookiePlan cookies = PlanCookies(useCookies, browser);
 
     // Только нужные поля: -J тянет полный список форматов и тормозит в разы.
-    const std::wstring args = L"--no-playlist --no-warnings --no-color --ignore-config " +
-                              cookieArg + L"--skip-download --print %(view_count)s --print %(like_count)s "
+    const std::wstring args = L"--no-playlist --no-warnings --no-color --ignore-config --no-update " +
+                              JsRuntimeArg() + cookies.arg +
+                              L"--skip-download --print %(view_count)s --print %(like_count)s "
                               L"\"" + url + L"\"";
     int code = 0;
     std::string out = RunCapture(exe, args, &code, 4096);
@@ -1078,51 +1148,32 @@ std::string FormatSelector(const std::wstring& quality, const std::wstring& cont
 
     if (q == "audio") return "bestaudio[ext=m4a]/bestaudio/best";
 
+    // Ограничение по высоте. У «Максимума» его нет — берём самое высокое
+    // разрешение, которое вообще есть у ролика.
     std::string h;
     if (q != "best" && !q.empty()) h = "[height<=" + q + "]";
-    const int wantH = (q == "best" || q.empty()) ? 0 : atoi(q.c_str());
 
-    // Выбор кодека. H.264 открывает любой системный плеер, но выше 1080p его
-    // на YouTube не бывает. 2K/4K существуют только в VP9 (webm) и AV1 (mp4),
-    // поэтому их приходится предлагать явно.
+    // Явно выбранный кодек уважаем. «Авто» больше ничего не навязывает:
+    // раньше оно подставляло H.264, из-за чего «Максимум» молча упирался
+    // в 1080p, а 2K/4K в VP9/AV1 даже не рассматривались.
     std::string cf;                      // фильтр по кодеку видеодорожки
-    if (codec == L"h264")        cf = "[vcodec~='^(avc|h264)']";
-    else if (codec == L"vp9")    cf = "[vcodec~='^vp0?9']";
-    else if (codec == L"av1")    cf = "[vcodec~='^(av01|av1)']";
-    else if (wantH > 1080)       cf = "[vcodec~='^(av01|av1)']";   // авто: 2K/4K
-    else                         cf = "[vcodec~='^(avc|h264)']";   // авто: совместимость
+    if (codec == L"h264")      cf = "[vcodec~='^(avc|h264)']";
+    else if (codec == L"vp9")  cf = "[vcodec~='^vp0?9']";
+    else if (codec == L"av1")  cf = "[vcodec~='^(av01|av1)']";
 
-    // VP9 в контейнере mp4 не встречается — YouTube отдаёт его только в webm.
-    // Молча менять контейнер нельзя, но и присылать заведомо пустой запрос тоже:
-    // оставляем как есть, тогда сработает запасная цепочка внизу.
-    const bool vp9InMp4 = (codec == L"vp9") && (c == "mp4");
+    // Аудио под выбранный контейнер, а если совместимой дорожки нет — любая.
+    std::string audio = "bestaudio";
+    if (c == "mp4")       audio = "bestaudio[ext=m4a]";
+    else if (c == "webm") audio = "bestaudio[ext=webm]";
 
-    if (!cf.empty() && !vp9InMp4) {
-        const std::string v = "bestvideo" + h + cf;
-        if (c == "webm")
-            return v + "+bestaudio[ext=webm]/" + v + "+bestaudio/best" + h + "/best" + h;
-        if (c == "mp4" || c == "auto" || c.empty())
-            return v + "[ext=mp4]+bestaudio[ext=m4a]/" + v + "+bestaudio/best" + h +
-                   "/best" + h + "[ext=mp4]/best" + h;
-        return v + "+bestaudio/best" + h;
-    }
-
-    if (c == "auto" || c.empty())
-        return h.empty() ? std::string("bestvideo*+bestaudio/best")
-                         : "bestvideo*" + h + "+bestaudio/best" + h + "/best" + h + "/best";
-    if (c == "mp4") {
-        // Выше 1080p в MP4 YouTube отдаёт только AV1: VP9 лежит в webm, поэтому
-        // обычный запрос [ext=mp4] просто не нашёл бы 4K и молча упал бы в 1080p.
-        if (wantH > 1080) {
-            std::string av = "bestvideo" + h + "[ext=mp4][vcodec~='^(av01|av1)']";
-            return av + "+bestaudio[ext=m4a]/" + av + "+bestaudio/best" + h + "/best" + h;
-        }
-        return "bestvideo" + h + "[ext=mp4]+bestaudio[ext=m4a]/bestvideo" + h + "[ext=mp4]+bestaudio/best" + h + "/best" + h;
-    }
-    if (c == "webm")
-        return "bestvideo" + h + "[ext=webm]+bestaudio[ext=webm]/bestvideo" + h + "[ext=webm]+bestaudio/best" + h + "/best" + h;
-    // mkv и прочие контейнеры
-    return "bestvideo" + h + "+bestaudio/best" + h + "/best" + h;
+    // Главное: сначала лучшая видеодорожка без привязки к контейнеру.
+    // Иначе 4K в webm (VP9) терялся бы при выбранном mp4 и скачивался 1080p.
+    // Запасные варианты — для сайтов без отдельных видео- и аудиодорожек.
+    const std::string v = "bestvideo" + h + cf;
+    std::string chain = v + "+" + audio;
+    chain += "/" + v + "+bestaudio";
+    chain += "/best" + h;
+    return chain;
 }
 
 } // namespace engine

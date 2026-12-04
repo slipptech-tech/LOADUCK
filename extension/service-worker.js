@@ -27,6 +27,34 @@ function sendToHost(payload) {
   });
 }
 
+function sanitizeCookies(list) {
+  if (!Array.isArray(list)) return [];
+  const out = [];
+  let bytes = 0;
+  for (const c of list) {
+    if (!c || typeof c !== "object") continue;
+    const name = typeof c.name === "string" ? c.name : "";
+    const domain = typeof c.domain === "string" ? c.domain : "";
+    const value = typeof c.value === "string" ? c.value : "";
+    if (!name || !domain) continue;
+    // защита от случайно огромного сообщения (лимит нативного хоста — 16 МБ)
+    bytes += name.length + domain.length + value.length + 96;
+    if (bytes > 12 * 1024 * 1024) break;
+    out.push({
+      name,
+      value,
+      domain,
+      path: typeof c.path === "string" ? c.path : "/",
+      secure: !!c.secure,
+      httpOnly: !!c.httpOnly,
+      hostOnly: !!c.hostOnly,
+      expirationDate: typeof c.expirationDate === "number" ? c.expirationDate : 0,
+    });
+    if (out.length >= 5000) break;
+  }
+  return out;
+}
+
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   if (!msg) return false;
 
@@ -43,6 +71,10 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     return false;
   }
 
-  sendToHost({ action: "download", url: msg.url }).then(sendResponse);
+  const payload = { action: "download", url: msg.url };
+  const cookies = sanitizeCookies(msg.cookies);
+  if (cookies.length) payload.cookies = cookies;
+
+  sendToHost(payload).then(sendResponse);
   return true;   // ответ будет асинхронным
 });

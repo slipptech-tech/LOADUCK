@@ -56,6 +56,15 @@ std::wstring SanitizeFileName(const std::wstring& name, int maxLen = 150);
 std::wstring ExeDir();
 std::wstring AppDataDir();                     // %LOCALAPPDATA%\LOADUCK
 std::wstring BinDir();                         // папка с yt-dlp/ffmpeg
+
+// cookies.txt в формате Netscape. Его пишет расширение (куки из браузера)
+// или пользователь через «Импорт cookies.txt». yt-dlp читает файл через
+// --cookies, поэтому он работает и при открытом браузере, и с Chrome/Edge 127+,
+// где куки зашифрованы App-Bound Encryption.
+std::wstring CookieFile();
+bool        CookieFileUsable(int maxAgeDays = 30);
+int         CookieFileCount();
+time_t      CookieFileTime();
 std::wstring FindOnPath(const std::wstring& exeName);
 std::wstring UniquePath(const std::wstring& path);   // (1), (2) ...
 void        RevealInExplorer(const std::wstring& path);
@@ -63,7 +72,7 @@ void        OpenUrl(const wchar_t* url);          // открыть ссылку
 
 // ── Диалоги / буфер обмена ────────────────────────────────────────────────
 std::wstring SelectFolderDialog(HWND owner, const std::wstring& init);
-std::wstring SelectFileDialog(HWND owner, const std::wstring& init, const std::wstring& filter);
+std::wstring SelectFileDialog(HWND owner, const std::wstring& init, const wchar_t* filter);
 std::wstring ClipboardText();
 void        SetClipboardText(const std::wstring& text);
 

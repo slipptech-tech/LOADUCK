@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "__MSG_extName__",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "__MSG_extDesc__",
   "default_locale": "ru",
   "minimum_chrome_version": "102",
@@ -9,7 +9,33 @@
   "permissions": [
     "nativeMessaging",
     "activeTab",
-    "tabs"
+    "tabs",
+    "cookies"
+  ],
+  "host_permissions": [
+    "*://*.youtube.com/*",
+    "*://youtube.com/*",
+    "*://*.youtu.be/*",
+    "*://*.youtube-nocookie.com/*",
+    "*://*.tiktok.com/*",
+    "*://*.instagram.com/*",
+    "*://*.twitter.com/*",
+    "*://*.x.com/*",
+    "*://*.facebook.com/*",
+    "*://*.fb.watch/*",
+    "*://*.rutube.ru/*",
+    "*://*.twitch.tv/*",
+    "*://*.soundcloud.com/*",
+    "*://*.bilibili.com/*",
+    "*://*.vimeo.com/*",
+    "*://*.dailymotion.com/*",
+    "*://*.likee.video/*",
+    "*://*.snackvideo.video/*",
+    "*://*.pixabay.com/*",
+    "*://*.reddit.com/*",
+    "*://*.imgur.com/*",
+    "*://*.vk.com/*",
+    "*://*.vkvideo.ru/*"
   ],
   "action": {
     "default_title": "__MSG_actionTitle__",
