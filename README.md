@@ -6,7 +6,7 @@
   <img src="https://img.shields.io/badge/C++-00599C?style=for-the-badge&logo=cplusplus&logoColor=white" alt="C++">
 </p>
 
-A native Windows application (C++ / Win32) for downloading videos from YouTube, TikTok, and 20+ other services.
+A native Windows, Android application (C++, JAVA / Win32) for downloading videos from YouTube, TikTok, and 20+ other services.
 
 Features a dark UI, video previews, quality selection, download queue, and history.
 
