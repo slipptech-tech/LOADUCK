@@ -1,0 +1,173 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, maximum-scale=1, user-scalable=no">
+<meta name="theme-color" content="#0B0E15">
+<title>LOADUCK</title>
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+
+<svg class="sprite" aria-hidden="true">
+  <symbol id="i-home" viewBox="0 0 24 24"><path d="M4 10.5 12 4l8 6.5V19a1 1 0 0 1-1 1h-4.5v-5.5h-5V20H5a1 1 0 0 1-1-1z"/></symbol>
+  <symbol id="i-channels" viewBox="0 0 24 24"><rect x="3" y="6" width="18" height="13" rx="3"/><path d="m8 3 4 3 4-3"/><circle cx="9" cy="12" r="1.4"/><circle cx="15" cy="12" r="1.4"/></symbol>
+  <symbol id="i-downloads" viewBox="0 0 24 24"><path d="M12 3v11"/><path d="m8 10 4 4 4-4"/><path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></symbol>
+  <symbol id="i-history" viewBox="0 0 24 24"><path d="M3.5 12a8.5 8.5 0 1 0 2.6-6.1"/><path d="M3 4v5h5"/><path d="M12 8v4.5l3 1.8"/></symbol>
+  <symbol id="i-settings" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3.2"/><path d="M19.4 15a1.7 1.7 0 0 0 .34 1.87l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.7 1.7 0 0 0-1.87-.34 1.7 1.7 0 0 0-1 1.55V21a2 2 0 1 1-4 0v-.09a1.7 1.7 0 0 0-1.1-1.55 1.7 1.7 0 0 0-1.87.34l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.7 1.7 0 0 0 4.6 15a1.7 1.7 0 0 0-1.55-1H3a2 2 0 1 1 0-4h.09a1.7 1.7 0 0 0 1.55-1.1 1.7 1.7 0 0 0-.34-1.87l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.7 1.7 0 0 0 9 4.6a1.7 1.7 0 0 0 1-1.55V3a2 2 0 1 1 4 0v.09a1.7 1.7 0 0 0 1 1.55 1.7 1.7 0 0 0 1.87-.34l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.7 1.7 0 0 0 19.4 9c.2.5.7.9 1.3.99H21a2 2 0 1 1 0 4h-.09a1.7 1.7 0 0 0-1.51 1.01z"/></symbol>
+  <symbol id="i-paste" viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="16" rx="2.5"/><path d="M9 5V4a1.5 1.5 0 0 1 1.5-1.5h3A1.5 1.5 0 0 1 15 4v1"/><path d="M9 11h6M9 15h4"/></symbol>
+  <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></symbol>
+  <symbol id="i-close" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></symbol>
+  <symbol id="i-pause" viewBox="0 0 24 24"><path d="M8 5v14M16 5v14"/></symbol>
+  <symbol id="i-play" viewBox="0 0 24 24"><path d="m8 5 11 7-11 7z"/></symbol>
+  <symbol id="i-retry" viewBox="0 0 24 24"><path d="M3.5 12a8.5 8.5 0 1 0 2.6-6.1"/><path d="M3 4v5h5"/></symbol>
+  <symbol id="i-folder" viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2.5h6a2 2 0 0 1 2 2V18a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></symbol>
+  <symbol id="i-link" viewBox="0 0 24 24"><path d="M10 13.5a4 4 0 0 0 5.7 0l3-3a4 4 0 1 0-5.7-5.7L11.5 6"/><path d="M14 10.5a4 4 0 0 0-5.7 0l-3 3a4 4 0 1 0 5.7 5.7L12.5 18"/></symbol>
+  <symbol id="i-copy" viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="12" rx="2.5"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/></symbol>
+  <symbol id="i-share" viewBox="0 0 24 24"><circle cx="18" cy="5.5" r="2.7"/><circle cx="6" cy="12" r="2.7"/><circle cx="18" cy="18.5" r="2.7"/><path d="m8.4 10.8 7.2-4M8.4 13.2l7.2 4"/></symbol>
+  <symbol id="i-trash" viewBox="0 0 24 24"><path d="M4 7h16"/><path d="M9 7V5a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/><path d="m6 7 1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12"/><path d="M10 11v6M14 11v6"/></symbol>
+  <symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12.5 4.5 4.5L19 7"/></symbol>
+  <symbol id="i-chevron" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></symbol>
+  <symbol id="i-down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+  <symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 3 5 6v6c0 4.4 3 7.8 7 9 4-1.2 7-4.6 7-9V6z"/><path d="m9 12 2 2 4-4"/></symbol>
+  <symbol id="i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v5"/><circle cx="12" cy="7.8" r=".9" fill="currentColor" stroke="none"/></symbol>
+  <symbol id="i-alert" viewBox="0 0 24 24"><path d="M12 3 2.5 20h19z"/><path d="M12 9v5"/><circle cx="12" cy="17.2" r=".9" fill="currentColor" stroke="none"/></symbol>
+  <symbol id="i-telegram" viewBox="0 0 24 24"><path d="m21 4-3 16-6-4-3 3-1-5z"/><path d="m9 14 9-7-6 8"/></symbol>
+  <symbol id="i-github" viewBox="0 0 24 24"><path d="M9 19c-4.3 1.3-4.3-2.2-6-2.7m12 5.2v-3.4c0-1 .1-1.4-.5-2 2.8-.3 5.5-1.4 5.5-6a4.6 4.6 0 0 0-1.3-3.2 4.3 4.3 0 0 0-.1-3.2s-1-.3-3.3 1.3a11.6 11.6 0 0 0-6 0C7.1 3.4 6 3.7 6 3.7a4.3 4.3 0 0 0-.1 3.2A4.6 4.6 0 0 0 4.6 10c0 4.6 2.7 5.7 5.5 6-.6.6-.6 1.2-.5 2V22"/></symbol>
+  <symbol id="i-cookie" viewBox="0 0 24 24"><path d="M20.8 12.6A8.5 8.5 0 1 1 11.4 3a3.5 3.5 0 0 0 4.2 4.2 3.5 3.5 0 0 0 5.2 5.4z"/><circle cx="8.5" cy="10" r=".9" fill="currentColor" stroke="none"/><circle cx="12" cy="15.5" r=".9" fill="currentColor" stroke="none"/><circle cx="7.5" cy="15" r=".9" fill="currentColor" stroke="none"/></symbol>
+  <symbol id="i-external" viewBox="0 0 24 24"><path d="M14 4h6v6"/><path d="M20 4 11 13"/><path d="M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/></symbol>
+  <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+  <symbol id="i-minus" viewBox="0 0 24 24"><path d="M5 12h14"/></symbol>
+  <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M20 11a8 8 0 0 0-14.6-4L3 10"/><path d="M3 4v6h6"/><path d="M4 13a8 8 0 0 0 14.6 4L21 14"/><path d="M21 20v-6h-6"/></symbol>
+  <symbol id="i-music" viewBox="0 0 24 24"><path d="M9 18V6l10-2v12"/><circle cx="6.5" cy="18" r="2.5"/><circle cx="16.5" cy="16" r="2.5"/></symbol>
+  <symbol id="i-video" viewBox="0 0 24 24"><rect x="3" y="6" width="18" height="12" rx="3"/><path d="m10 9 5 3-5 3z"/></symbol>
+  <symbol id="i-eye" viewBox="0 0 24 24"><path d="M2.5 12S6 6.5 12 6.5 21.5 12 21.5 12 18 17.5 12 17.5 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="2.6"/></symbol>
+  <symbol id="i-users" viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.2"/><path d="M3.5 19c0-3 2.5-5 5.5-5s5.5 2 5.5 5"/><path d="M16 5.5a3 3 0 0 1 0 5.6M17 14.2c2 .5 3.5 2.4 3.5 4.8"/></symbol>
+  <symbol id="i-globe" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3.5 9h17M3.5 15h17"/><path d="M12 3a14 14 0 0 1 0 18 14 14 0 0 1 0-18z"/></symbol>
+  <symbol id="i-queue" viewBox="0 0 24 24"><path d="M4 6h12M4 12h12M4 18h8"/><path d="m16 15 5 3-5 3z" fill="currentColor" stroke="none"/></symbol>
+  <symbol id="i-sparkles" viewBox="0 0 24 24"><path d="m11 3 1.7 4.8L17.5 9.5l-4.8 1.7L11 16l-1.7-4.8L4.5 9.5l4.8-1.7z"/><path d="m18 14.5.9 2.6 2.6.9-2.6.9-.9 2.6-.9-2.6-2.6-.9 2.6-.9z"/></symbol>
+  <symbol id="i-like" viewBox="0 0 24 24"><path d="M7 10v10H4a1 1 0 0 1-1-1v-8a1 1 0 0 1 1-1z"/><path d="m7 10 4.2-6.2a1.6 1.6 0 0 1 2.8.9V9h4.4a1.6 1.6 0 0 1 1.6 1.9l-1.3 7A1.6 1.6 0 0 1 17.1 20H7z"/></symbol>
+  <symbol id="i-logo-duck" viewBox="0 0 24 24"><path d="M5 14c0-3 2.5-5 5.5-5H14l2-2 2.5 2H20c-1 1.4-2.6 2-4 2 1.4 1.6 1 5-2 7-3.5 2.3-9 1-9-4z"/><circle cx="16.4" cy="9.6" r=".9" fill="currentColor" stroke="none"/></symbol>
+</svg>
+
+<div id="splash">
+  <div class="splash-glow"></div>
+  <img src="logo.png" alt="" class="splash-logo">
+  <div class="splash-brand">LOADUCK</div>
+  <div class="splash-sub" id="splashText">Запускаем движок…</div>
+  <div class="splash-bar"><i></i></div>
+  <div class="splash-ver" id="splashVer"></div>
+</div>
+
+<div class="app" id="app">
+  <header class="topbar">
+    <div class="brand">
+      <img src="logo.png" alt="LOADUCK">
+      <b>LOADUCK</b>
+      <span class="ver" id="verPill">1.6.1</span>
+    </div>
+    <button class="engine-pill" id="enginePill" type="button">
+      <i class="dot" id="engineDot"></i><span id="engineText">…</span>
+    </button>
+  </header>
+
+  <main id="main">
+    <section class="screen active" id="screen-home" data-screen="home">
+      <div class="page-head">
+        <h1 id="homeTitle">Загрузка видео</h1>
+        <p id="homeSub">YouTube, TikTok, Instagram, X, Twitch и ещё 20+ сервисов</p>
+      </div>
+
+      <div class="card url-card">
+        <div class="url-row">
+          <span class="url-ico" data-icon="link"></span>
+          <input id="urlInput" class="url-input" type="text" autocomplete="off" autocapitalize="off"
+                 spellcheck="false" inputmode="url" placeholder="Вставьте ссылку на видео">
+          <button class="icon-btn" id="pasteBtn" type="button" data-icon="paste" title="Вставить"></button>
+        </div>
+        <button class="btn primary wide" id="findBtn" type="button">
+          <span data-icon="search"></span><span id="findText">Найти</span>
+        </button>
+        <div class="url-hint" id="urlHint">YouTube, TikTok, VK… или @handle</div>
+      </div>
+
+      <div id="homeBody"></div>
+    </section>
+
+    <section class="screen" id="screen-channels" data-screen="channels">
+      <div class="page-head">
+        <h1 id="channelsTitle">Каналы</h1>
+        <p id="channelsSub">Аватар, подписчики и все ролики канала</p>
+      </div>
+      <div class="card url-card">
+        <div class="url-row">
+          <span class="url-ico" data-icon="channels"></span>
+          <input id="channelInput" class="url-input" type="text" autocomplete="off" autocapitalize="off"
+                 spellcheck="false" placeholder="Ссылка на канал или @handle">
+          <button class="icon-btn" id="channelPasteBtn" type="button" data-icon="paste" title="Вставить"></button>
+        </div>
+        <button class="btn primary wide" id="channelBtn" type="button">
+          <span data-icon="search"></span><span id="channelOpenText">Открыть</span>
+        </button>
+      </div>
+      <div id="channelBody"></div>
+    </section>
+
+    <section class="screen" id="screen-downloads" data-screen="downloads">
+      <div class="page-head row-head">
+        <div>
+          <h1 id="downloadsTitle">Очередь загрузок</h1>
+          <p id="downloadsSub">Активные, завершённые и ошибочные загрузки</p>
+        </div>
+        <button class="icon-btn subtle" id="clearFinishedBtn" type="button" data-icon="trash" title="Очистить завершённые"></button>
+      </div>
+      <div class="filters" id="downloadFilters"></div>
+      <div id="jobsList"></div>
+    </section>
+
+    <section class="screen" id="screen-history" data-screen="history">
+      <div class="page-head row-head">
+        <div>
+          <h1 id="historyTitle">История</h1>
+          <p id="historySub">Все файлы, скачанные ранее</p>
+        </div>
+        <button class="icon-btn subtle" id="clearHistoryBtn" type="button" data-icon="trash" title="Очистить историю"></button>
+      </div>
+      <div class="stats-row" id="historyStats"></div>
+      <div class="search-row">
+        <span data-icon="search"></span>
+        <input id="historySearch" type="text" placeholder="Поиск по названию…" autocomplete="off">
+        <button class="icon-btn tiny" id="historySearchClear" type="button" data-icon="close"></button>
+      </div>
+      <div id="historyList"></div>
+    </section>
+
+    <section class="screen" id="screen-settings" data-screen="settings">
+      <div class="page-head">
+        <h1 id="settingsTitle">Настройки</h1>
+        <p id="settingsSub">Компоненты, папки и поведение программы</p>
+      </div>
+      <div id="settingsBody"></div>
+    </section>
+  </main>
+
+  <nav class="tabbar" id="tabbar">
+    <button type="button" data-go="home"><span data-icon="home"></span><em data-label="home">Загрузка</em></button>
+    <button type="button" data-go="channels"><span data-icon="channels"></span><em data-label="channels">Каналы</em></button>
+    <button type="button" data-go="downloads"><span data-icon="downloads"></span><em data-label="downloads">Очередь</em><i class="badge" id="jobsBadge" hidden></i></button>
+    <button type="button" data-go="history"><span data-icon="history"></span><em data-label="history">История</em></button>
+    <button type="button" data-go="settings"><span data-icon="settings"></span><em data-label="settings">Настройки</em></button>
+  </nav>
+</div>
+
+<div class="onboarding" id="onboarding" hidden></div>
+<div class="onboarding wn" id="whatsnew" hidden></div>
+<div class="scrim" id="scrim"></div>
+<div class="sheet" id="sheet" role="dialog" aria-modal="true"></div>
+<div class="modal-wrap" id="modal"></div>
+<div class="toasts" id="toasts"></div>
+
+<script src="lang.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
