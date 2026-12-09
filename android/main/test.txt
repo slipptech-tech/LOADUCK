@@ -1,1 +1,2 @@
-https://www.mediafire.com/file/lot6t8czbqofc1s/loaduck-android-6.0.1v-1.6.0.apk/file
+test version for android 6+ versions.
+nothing special :)
